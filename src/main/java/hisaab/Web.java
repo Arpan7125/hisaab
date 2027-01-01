@@ -56,6 +56,7 @@ public class Web {
     }
 
     @RestController
+    @Profile("!demo")
     static class Health {
         @GetMapping("/health")
         Map<String, Boolean> health() {

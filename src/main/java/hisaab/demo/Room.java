@@ -17,8 +17,9 @@ class Room {
     static final List<String> NAMES = List.of("Asha", "Bilal", "Chitra", "Dev");
     private static final long[] OPENING = {1000_00, 500_00, 250_00, 0};
     private static final int LINES = 40;
+    static final int MOST_PAYMENTS = 300;
 
-    record Line(String kind, String text) {
+    record Line(int n, String kind, String text) {
     }
 
     record Person(String name, String balance) {
@@ -36,12 +37,17 @@ class Room {
     private boolean busy;
     private boolean closed;
     private int payments;
+    private int lines;
 
     Room(String id, String owner, Ledger ledger, long pace) {
         this.id = id;
         this.owner = owner;
         this.ledger = ledger;
         this.pace = pace;
+    }
+
+    /** Writes the accounts into the books. */
+    void begin() {
         ledger.openBank(id + ".bank");
         for (int i = 0; i < NAMES.size(); i++) {
             ledger.open(account(i), NAMES.get(i), OPENING[i], id + ".bank");
@@ -56,19 +62,23 @@ class Room {
         return id + "." + NAMES.get(i).toLowerCase();
     }
 
+    /** Null when the books are closed. */
     State state() {
         lastUsed = System.nanoTime();
         boolean working;
-        List<Line> lines;
+        List<Line> written;
         // First the log, then the money: when nothing is going on any more, the balances are the final ones.
         synchronized (this) {
             working = busy;
-            lines = List.copyOf(log);
+            written = List.copyOf(log);
         }
         var accounts = ledger.accounts(id + "."); // Asha, Bilal, Chitra, Dev: in the order of their IDs
+        if (accounts.size() < NAMES.size()) {
+            return null;
+        }
         long total = accounts.stream().mapToLong(Ledger.Account::balance).sum();
         var people = accounts.stream().map(a -> new Person(a.name(), Money.text(a.balance()))).toList();
-        return new State(id, working, people, Money.text(total), ledger.balanced(id + "."), lines);
+        return new State(id, working, people, Money.text(total), ledger.balanced(id + "."), written);
     }
 
     /** @return false while something else is still going on */
@@ -202,6 +212,9 @@ class Room {
             if (busy || closed) {
                 return false;
             }
+            if (payments >= MOST_PAYMENTS) {
+                throw new Rooms.Full(409, "These books are full. Start with new ones.");
+            }
             busy = true;
         }
         lastUsed = System.nanoTime();
@@ -209,9 +222,13 @@ class Room {
             try {
                 what.run();
             } finally {
+                boolean last;
                 synchronized (this) {
                     busy = false;
-                    notifyAll();
+                    last = closed;
+                }
+                if (last) {
+                    ledger.forget(id + ".");
                 }
             }
         });
@@ -219,7 +236,7 @@ class Room {
     }
 
     private synchronized void say(String kind, String text) {
-        log.add(new Line(kind, text));
+        log.add(new Line(++lines, kind, text));
         if (log.size() > LINES) {
             log.removeFirst();
         }
@@ -237,17 +254,12 @@ class Room {
         return "₹%,d.%02d".formatted(paise / 100, paise % 100);
     }
 
-    /** Waits for what is going on, then removes the accounts. */
+    /** Removes the accounts, or leaves that to what is still going on. Nothing waits here: many waiting rooms would stop the server. */
     void close() {
         synchronized (this) {
             closed = true;
-            while (busy) {
-                try {
-                    wait(20_000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+            if (busy) {
+                return;
             }
         }
         ledger.forget(id + ".");

@@ -19,7 +19,7 @@ public final class Money {
         }
         long paise = Long.parseLong(m.group(1)) * 100 + (m.group(2) == null ? 0 : Long.parseLong(m.group(2)));
         if (paise > MOST) {
-            throw new Invalid("The most a payment can move is " + text(MOST) + ".");
+            throw new Invalid("The most a payment can move is ₹1,00,00,000.");
         }
         return paise;
     }

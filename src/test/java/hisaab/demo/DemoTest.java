@@ -1,6 +1,8 @@
 package hisaab.demo;
 
+import hisaab.Ledger;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -10,6 +12,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,6 +31,7 @@ class DemoTest {
     static final AtomicInteger VISITOR = new AtomicInteger();
     @LocalServerPort int port;
     @Autowired Rooms rooms;
+    @Autowired Ledger ledger;
     final HttpClient http = HttpClient.newHttpClient();
     String from = "203.0.113." + VISITOR.incrementAndGet();
 
@@ -108,6 +116,66 @@ class DemoTest {
         assertEquals(429, call("POST", "/demo/rooms", "").statusCode()); // five within a minute
         from = "2001:db8:1::1";
         assertNotEquals("", open(""));
+    }
+
+    /** Rooms that were busy when they closed once stopped the whole server. */
+    @Test
+    void manyBusyRoomsCanCloseAtOnce() throws Exception {
+        var mine = new Rooms(ledger, 300, 1000, 1000, 1000, Duration.ofMinutes(1), Duration.ofSeconds(1));
+        var ids = new ArrayList<String>();
+        for (int i = 0; i < 400; i++) {
+            var room = mine.open("v", null);
+            ids.add(room.id);
+            assertTrue(room.trouble("crash"));
+            room.close();
+        }
+        assertEquals(200, CompletableFuture.supplyAsync(() -> {
+            try {
+                return call("GET", "/health", "").statusCode();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }).get(10, TimeUnit.SECONDS));
+        for (int i = 0; i < 200 && left(ids) > 0; i++) {
+            Thread.sleep(100);
+        }
+        assertEquals(0, left(ids)); // and nothing of them stays behind
+        mine.close();
+    }
+
+    long left(List<String> ids) {
+        return ids.stream().filter(id -> !ledger.accounts(id + ".").isEmpty()).count();
+    }
+
+    @Test
+    void oneSetOfBooksHasALimit() throws Exception {
+        String room = open("");
+        HttpResponse<String> answer;
+        int tries = 0;
+        do {
+            answer = call("POST", "/demo/rooms/" + room + "/trouble/rush", "");
+            while (call("GET", "/demo/rooms/" + room, "").body().contains("\"busy\":true")) {
+                Thread.sleep(1);
+            }
+        } while (answer.statusCode() == 200 && ++tries < 100);
+        assertEquals(409, answer.statusCode());
+        assertTrue(answer.body().contains("full"), answer.body());
+        String log = call("GET", "/demo/rooms/" + room, "").body();
+        assertEquals(40, count(log, "\"n\":"));
+    }
+
+    @Test
+    void aSweepGoesOnAfterAMistake() {
+        var broken = Mockito.spy(ledger);
+        var mine = new Rooms(broken, 1, 10, 10, 10, Duration.ZERO, Duration.ZERO);
+        var first = mine.open("v", null);
+        mine.open("v", null);
+        Mockito.doThrow(new IllegalStateException("database trouble")).when(broken).forget(first.id + ".");
+        mine.sweep();
+        assertEquals(0, mine.count());
+        Mockito.verify(broken, Mockito.times(2)).forget(Mockito.anyString());
+        ledger.forget(first.id + ".");
+        mine.close();
     }
 
     @Test

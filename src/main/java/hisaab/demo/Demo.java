@@ -1,6 +1,7 @@
 package hisaab.demo;
 
 import hisaab.Invalid;
+import hisaab.Ledger;
 import hisaab.Money;
 import hisaab.Payment;
 import hisaab.Web;
@@ -25,17 +26,28 @@ import org.springframework.web.servlet.config.annotation.ViewControllerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.Map;
 import java.util.function.Predicate;
 
 @RestController
 @Profile("demo")
 class Demo implements WebMvcConfigurer {
     private final Rooms rooms;
+    private final Ledger ledger;
     private final int hops;
 
-    Demo(Rooms rooms, @Value("${hisaab.proxy-hops:0}") int hops) {
+    Demo(Rooms rooms, Ledger ledger, @Value("${hisaab.proxy-hops:0}") int hops) {
         this.rooms = rooms;
+        this.ledger = ledger;
         this.hops = hops;
+    }
+
+    /** Without its books in memory the demo is of no use, so the host should start it again. */
+    @GetMapping("/health")
+    Map<String, Boolean> health() {
+        ledger.account(Ledger.BANK);
+        return Map.of("ok", true);
     }
 
     @PostMapping("/demo/rooms")
@@ -67,8 +79,11 @@ class Demo implements WebMvcConfigurer {
         if (room.isEmpty()) {
             return Web.error(404, "These books are closed.");
         }
-        return what.test(room.get()) ? ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(room.get().state())
-                : Web.error(409, "One moment, the last one is still on its way.");
+        if (!what.test(room.get())) {
+            return Web.error(409, "One moment, the last one is still on its way.");
+        }
+        var state = room.get().state();
+        return state == null ? Web.error(404, "These books are closed.") : ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(state);
     }
 
     private static int person(String name) {
@@ -87,8 +102,8 @@ class Demo implements WebMvcConfigurer {
     /** Behind a proxy the visitor's address is in a header, counted from the right because visitors can add to the left. */
     String visitor(HttpServletRequest request) {
         String address = request.getRemoteAddr();
-        String header = request.getHeader("X-Forwarded-For");
-        if (hops > 0 && header != null) {
+        String header = String.join(",", Collections.list(request.getHeaders("X-Forwarded-For")));
+        if (hops > 0 && !header.isBlank()) {
             String[] all = header.split(",");
             address = all[Math.max(0, all.length - hops)].trim();
         }

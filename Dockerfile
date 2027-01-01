@@ -11,4 +11,4 @@ USER nobody
 ENV HISAAB_ADDRESS=0.0.0.0
 EXPOSE 8080
 # exec, so that a stop signal reaches Java. JAVA_OPTS sets the memory on small hosts.
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/hisaab.jar"]
+ENTRYPOINT ["sh", "-c", "exec java -XX:+ExitOnOutOfMemoryError $JAVA_OPTS -jar /app/hisaab.jar"]

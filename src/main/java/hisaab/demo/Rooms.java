@@ -1,6 +1,7 @@
 package hisaab.demo;
 
 import hisaab.Ledger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -71,16 +72,16 @@ class Rooms implements AutoCloseable {
                 times.removeFirst();
             }
             if (times.size() >= perMinute) {
-                throw new Full(429, "That was a lot of new books. Wait a minute, then try again.");
+                throw new Full(429, "That was a lot of new books. Wait a minute.");
             }
             var mine = rooms.values().stream().filter(r -> r.owner.equals(visitor)).toList();
             gone = instead == null ? null : rooms.get(instead);
             if (gone == null && mine.size() >= perVisitor) {
                 gone = mine.stream().filter(r -> r.idleNanos() > away).max(Comparator.comparingLong(Room::idleNanos)).orElseThrow(
-                        () -> new Full(429, "Many people on your network are using the demo. Try again in a few minutes."));
+                        () -> new Full(429, "Many people on your network are using the demo."));
             }
             if (gone == null && rooms.size() >= most) {
-                throw new Full(503, "The demo is full right now. Try again in a few minutes.");
+                throw new Full(503, "The demo is full right now.");
             }
             times.addLast(now);
             byte[] id = new byte[12];
@@ -92,7 +93,16 @@ class Rooms implements AutoCloseable {
             }
         }
         if (gone != null) {
-            Thread.startVirtualThread(gone::close);
+            close(gone);
+        }
+        try {
+            room.begin();
+        } catch (RuntimeException e) {
+            synchronized (this) {
+                rooms.remove(room.id);
+            }
+            close(room);
+            throw e;
         }
         return room;
     }
@@ -105,7 +115,16 @@ class Rooms implements AutoCloseable {
             long now = System.nanoTime();
             opened.values().removeIf(t -> t.isEmpty() || now - t.peekLast() > TimeUnit.MINUTES.toNanos(1));
         }
-        old.forEach(Room::close);
+        old.forEach(Rooms::close);
+    }
+
+    /** One room that cannot be removed must not keep the others from being removed. */
+    private static void close(Room room) {
+        try {
+            room.close();
+        } catch (RuntimeException e) {
+            LoggerFactory.getLogger(Rooms.class).error("Could not remove the books of a visitor", e);
+        }
     }
 
     synchronized int count() {

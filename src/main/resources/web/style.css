@@ -20,6 +20,11 @@ h2 { font: 700 1.45rem var(--serif); }
 h3 { font-size: 1rem; margin: 1.6rem 0 .6rem; }
 .problem { margin-bottom: 1rem; padding: .75rem 1rem; border: 2px solid var(--bad); background: #fff6ef; border-radius: 4px; }
 .slow { border-color: var(--thread); }
+/* Stays in sight on a long page, and stays there while empty so that a screen reader notices new text. */
+.notices { position: sticky; top: .5rem; z-index: 1; }
+.problem:empty { margin: 0; padding: 0; border: 0; }
+.error { color: var(--bad); font-weight: 600; } .error:not(:empty) { margin-top: .6rem; }
+#still { display: none; }
 
 /* An open account book: cloth around two pages. */
 .book { display: grid; grid-template-columns: 1fr 1fr; background: var(--cloth); padding: 10px; border-radius: 8px; box-shadow: 0 18px 40px -18px rgb(70 20 10 / .55); }
@@ -51,9 +56,11 @@ button[type=submit]:hover { background: var(--cloth-dark); }
 .quiet { background: none; border: 1px solid #8a705c; padding: 0 1rem; }
 button[aria-disabled=true] { opacity: .62; cursor: progress; }
 :focus-visible { outline: 3px solid #1b5fa8; outline-offset: 2px; }
+header :focus-visible { outline-color: var(--paper); }
+[aria-invalid=true] { border: 2px solid var(--bad); }
 
 ol { list-style: none; padding: 0; margin: .6rem 0 1.2rem; max-height: 36rem; overflow-y: auto; }
-ol:empty { display: none; }
+ol:empty { margin: 0; }
 li { display: grid; grid-template-columns: 6rem 1fr; gap: .8rem; padding: .6rem 0; border-bottom: 1px solid var(--rule); }
 li b { font-size: .85rem; line-height: 1.75; color: var(--soft); }
 li.done b { color: var(--good); } li.refused b, li.stop b, li.aside b { color: var(--bad); }
@@ -68,6 +75,7 @@ li.new { animation: write .45s ease-out; }
   .book > section:first-child { border-right: 0; border-radius: 3px 3px 0 0; box-shadow: none; }
   .book > section:last-child { border-top: 2px solid var(--margin); border-radius: 0 0 3px 3px; box-shadow: none; scroll-margin-top: 1rem; }
   ol { max-height: none; }
+  #still { display: block; }
 }
 @media (max-width: 32rem) {
   .wide { width: calc(100% - 1.5rem); }
