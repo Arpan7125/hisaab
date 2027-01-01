@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - name: Tests, with the books in PostgreSQL
+        run: mvn -B -ntp verify
+        env: { HISAAB_TEST_DB: "jdbc:postgresql://localhost:5432/postgres" }
+
+  # The real thing: three programs, and a service that is killed while payments come in.
+  together:
+    runs-on: ubuntu-latest
+    env: { HISAAB_KEY: a-key-for-this-test-only }
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - name: Pay, kill the service, pay again
+        run: |
+          call() { curl -s -H "Authorization: Bearer $HISAAB_KEY" "http://localhost:8080$1" "${@:2}"; }
+          ready() { timeout 90 bash -c 'until curl -sf http://localhost:8080/health; do sleep 1; done'; }
+          ready
+          call /api/accounts -d '{"id":"asha","name":"Asha","opening":"1000.00"}'
+          call /api/accounts -d '{"id":"bilal","name":"Bilal","opening":"0"}'
+          for i in $(seq 200); do call /api/payments -o /dev/null -d '{"id":"p'$i'","from":"asha","to":"bilal","amount":"0.50"}'; done &
+          sleep 1
+          docker compose kill -s KILL hisaab
+          wait
+          docker compose up -d hisaab
+          ready
+          # Whoever got no answer sends again with the same ID.
+          for i in $(seq 200); do call /api/payments -o /dev/null -d '{"id":"p'$i'","from":"asha","to":"bilal","amount":"0.50"}'; done
+          timeout 60 bash -c 'until curl -s -H "Authorization: Bearer $HISAAB_KEY" http://localhost:8080/api/payments/p200 | grep -q done; do sleep 1; done'
+          sleep 3
+          call /api/accounts/bilal | tee /dev/stderr | grep -q '"100.00"'
+          call /api/accounts/asha | grep -q '"900.00"'
+          call /api/check | grep -q true
+      - if: failure()
+        run: docker compose logs --tail 100
+
+  # The demo as a free host runs it: little memory, and told to stop while somebody is connected.
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t demo .
+      - run: docker run -d --name demo --memory 512m --memory-swap 512m -e PORT=10000 -e SPRING_PROFILES_ACTIVE=demo -e "JAVA_OPTS=-Xmx200m -XX:+UseSerialGC" -p 10000:10000 demo
+      - name: Use it
+        run: |
+          url=http://localhost:10000
+          timeout 90 bash -c "until curl -sf $url/health; do sleep 1; done"
+          curl -sf $url/ | grep -q '<title>Hisaab'
+          for i in $(seq 12); do
+            curl -s -X POST $url/demo/rooms -o /dev/null -w '%{http_code} '
+          done
+          for i in $(seq 1000); do curl -s $url/demo/rooms/none -o /dev/null; done
+          docker stats --no-stream demo
+      - name: Stop while somebody is still connected
+        run: |
+          exec 3<> /dev/tcp/127.0.0.1/10000
+          printf 'POST /demo/rooms/x/payments HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{' >&3
+          sleep 1
+          start=$SECONDS
+          docker stop --time 60 demo
+          echo "Stopped after $((SECONDS - start)) seconds"
+          test $((SECONDS - start)) -lt 20
+      - if: failure()
+        run: docker logs demo
