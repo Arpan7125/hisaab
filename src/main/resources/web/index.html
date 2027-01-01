@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hisaab: payments that are counted once</title>
+  <meta name="description" content="Send a payment twice, spend the same money five times, or crash halfway. The books stay right.">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="wide">
+      <p class="brand"><img src="icon.svg" alt="" width="28" height="28"> Hisaab</p>
+      <a href="https://github.com/Arpan7125/hisaab">Code</a>
+    </div>
+  </header>
+  <main class="wide">
+    <div class="intro">
+      <h1>Try to break the&nbsp;books.</h1>
+      <p>Hisaab is a payments service. Messages get lost, arrive twice or come in at the same moment, and the money still has to add up. These four people and their money are made up.</p>
+    </div>
+    <div class="notices">
+      <p id="problem" class="problem" role="alert"></p>
+      <p id="slow" class="problem slow" role="status"></p>
+    </div>
+    <noscript><p class="problem">This page needs JavaScript.</p></noscript>
+
+    <div class="book">
+      <section aria-labelledby="accounts-title">
+        <h2 id="accounts-title">Accounts</h2>
+        <table>
+          <thead><tr><th scope="col">Name</th><th scope="col">Balance</th></tr></thead>
+          <tbody id="accounts"></tbody>
+          <tfoot><tr><th scope="row">Together</th><td id="total">–</td></tr></tfoot>
+        </table>
+        <p id="check" class="check">Opening the books…</p>
+
+        <form id="pay">
+          <h3>Make a payment</h3>
+          <div class="fields">
+            <label>From <select id="from"></select></label>
+            <label>To <select id="to"></select></label>
+            <label>Rupees <input id="amount" inputmode="decimal" autocomplete="off" value="120.50" maxlength="12" aria-describedby="wrong"></label>
+            <button type="submit">Pay</button>
+          </div>
+          <p id="wrong" class="error" role="alert"></p>
+        </form>
+
+        <h3>Make trouble</h3>
+        <div class="trouble">
+          <button type="button" data-trouble="twice"><b>Deliver it three times</b> The queue repeats one payment.</button>
+          <button type="button" data-trouble="rush"><b>Spend it five times</b> Five payments, one moment, money for one.</button>
+          <button type="button" data-trouble="crash"><b>Crash halfway</b> The money has left and not arrived.</button>
+          <button type="button" data-trouble="damaged"><b>Send a broken message</b> The amount is not a number.</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="log-title" id="happened">
+        <h2 id="log-title">What happened</h2>
+        <p id="still" class="check"></p>
+        <ol id="log" aria-live="polite" aria-relevant="additions"></ol>
+        <p id="empty">Nothing yet. Make a payment or make trouble.</p>
+        <p><button type="button" id="again" class="quiet">Start with new books</button></p>
+      </section>
+    </div>
+
+    <section class="how">
+      <h2>What is real here</h2>
+      <p>The bookkeeping is the same code the full service runs: every payment is one database transaction with two entries that add up to zero. The full service reads its payments from Kafka and keeps them in PostgreSQL. This demo simulates the queue and keeps its books in memory, so they are gone about 15 minutes after you leave. The crash is simulated too: an error in the middle of the transaction, which the database really undoes.</p>
+    </section>
+  </main>
+</body>
+</html>
