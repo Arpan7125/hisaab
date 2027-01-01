@@ -13,6 +13,8 @@ import java.util.Optional;
 @Component
 public class Ledger {
     public static final String BANK = "bank";
+    /** The colon keeps these apart from the IDs that senders can choose. */
+    static final String OPENING = "opening:";
     static final String NO_MONEY = "not enough money";
     static final String NO_ACCOUNT = "no such account";
 
@@ -104,11 +106,14 @@ public class Ledger {
         if (name == null || name.isBlank() || name.length() > 80) {
             throw new Invalid("\"name\" needs 1 to 80 characters.");
         }
+        if (name.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.SURROGATE)) {
+            throw new Invalid("\"name\" has characters that cannot be written down.");
+        }
         try {
             return transaction.execute(t -> {
                 db.sql("insert into account (id, name) values (?, ?)").params(id, name).update();
                 if (paise > 0) {
-                    var opening = new Payment("opening." + id, bank, id, paise);
+                    var opening = new Payment(OPENING + id, bank, id, paise);
                     record(opening, null);
                     move(opening.id(), bank, -paise);
                     move(opening.id(), id, paise);

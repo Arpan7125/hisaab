@@ -73,7 +73,7 @@ class LedgerTest {
         assertEquals(null, result.refused());
         assertEquals(899_99, balance("asha"));
         assertEquals(600_01, balance("bilal"));
-        assertEquals(List.of(new Ledger.Entry("p1", -100_01), new Ledger.Entry("opening.asha", 1000_00)), ledger.entries("asha"));
+        assertEquals(List.of(new Ledger.Entry("p1", -100_01), new Ledger.Entry("opening:asha", 1000_00)), ledger.entries("asha"));
         assertTrue(ledger.balanced(""));
     }
 
@@ -145,6 +145,16 @@ class LedgerTest {
     }
 
     @Test
+    void theSamePaymentBetweenStrangersCountsOnceToo() throws Exception {
+        // Nothing is locked here, so only the payment's ID can keep them apart.
+        for (int i = 0; i < 30; i++) {
+            var p = pay("lost" + i, "nobody", "nobody-else", 1);
+            var results = together(Collections.<Callable<Ledger.Result>>nCopies(8, () -> ledger.settle(p)));
+            assertEquals(1, results.stream().filter(r -> !r.repeated()).count());
+        }
+    }
+
+    @Test
     void manyPaymentsInAllDirectionsKeepTheBooksRight() throws Exception {
         var names = List.of("asha", "bilal", "chitra", "dev");
         ledger.open("chitra", "Chitra", 50_00);
@@ -178,7 +188,13 @@ class LedgerTest {
 
     @Test
     void noticesBooksThatDoNotAddUp() {
+        // The sum is still zero, but two balances don't match their entries.
         db.sql("update account set balance = balance + 1 where id = 'asha'").update();
+        db.sql("update account set balance = balance - 1 where id = 'bilal'").update();
+        assertFalse(ledger.balanced(""));
+        db.sql("update account set balance = balance + 1 where id = 'bilal'").update();
+        // Now every balance matches, but money came from nowhere.
+        db.sql("update entry set paise = paise + 1 where payment_id = 'opening:asha' and account_id = 'asha'").update();
         assertFalse(ledger.balanced(""));
     }
 
@@ -188,6 +204,17 @@ class LedgerTest {
         assertThrows(Invalid.class, () -> ledger.open(Ledger.BANK, "Me", 5_00));
         assertEquals(1000_00, balance("asha"));
         assertTrue(ledger.balanced(""));
+    }
+
+    @Test
+    void everyAllowedAccountCanBeOpenedWithMoney() {
+        ledger.settle(pay("opening.zara", "asha", "bilal", 1_00));
+        assertEquals(5_00, ledger.open("zara", "Zara", 5_00).balance());
+        assertEquals(5_00, ledger.open("z".repeat(64), "Zed", 5_00).balance());
+        for (String name : List.of("a\u0000b", "a\nb", "a\uD83D")) {
+            assertThrows(Invalid.class, () -> ledger.open("odd", name, 0));
+        }
+        ledger.open("fine", "आशा 😀", 0);
     }
 
     @Test

@@ -14,7 +14,6 @@ public record Payment(String id, String from, String to, long paise) {
     private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
     public Payment {
-        checkId("id", id);
         checkId("from", from);
         checkId("to", to);
         if (from.equals(to)) {
@@ -33,7 +32,16 @@ public record Payment(String id, String from, String to, long paise) {
 
     public static Payment read(String json) {
         JsonNode node = parse(json);
+        only(node, 4);
+        checkId("id", text(node, "id"));
         return new Payment(text(node, "id"), text(node, "from"), text(node, "to"), Money.paise(text(node, "amount")));
+    }
+
+    /** An unknown field may change the meaning, as "currency" would, so it is not passed over in silence. */
+    static void only(JsonNode node, int fields) {
+        if (node.size() > fields) {
+            throw new Invalid("There are fields here that this service does not know.");
+        }
     }
 
     public String write() {

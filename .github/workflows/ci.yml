@@ -36,19 +36,34 @@ jobs:
           ready
           call /api/accounts -d '{"id":"asha","name":"Asha","opening":"1000.00"}'
           call /api/accounts -d '{"id":"bilal","name":"Bilal","opening":"0"}'
-          for i in $(seq 200); do call /api/payments -o /dev/null -d '{"id":"p'$i'","from":"asha","to":"bilal","amount":"0.50"}'; done &
+          pay() { call /api/payments -o /dev/null -w '%{http_code}' -d '{"id":"p'$1'","from":"asha","to":"bilal","amount":"0.50"}'; }
+          booked() { timeout 90 bash -c 'until curl -s -H "Authorization: Bearer $HISAAB_KEY" http://localhost:8080/api/payments/p'$1' | grep -q done; do sleep 0.2; done'; }
+          touch taken
+          for i in $(seq 200); do if [ "$(pay $i)" = 202 ]; then echo $i >> taken; fi; done &
           sleep 1
           docker compose kill -s KILL hisaab
           wait
           docker compose up -d hisaab
           ready
-          # Whoever got no answer sends again with the same ID.
-          for i in $(seq 200); do call /api/payments -o /dev/null -d '{"id":"p'$i'","from":"asha","to":"bilal","amount":"0.50"}'; done
-          timeout 60 bash -c 'until curl -s -H "Authorization: Bearer $HISAAB_KEY" http://localhost:8080/api/payments/p200 | grep -q done; do sleep 1; done'
-          sleep 3
+          # Every payment that was taken in before the kill gets booked, without being sent again.
+          echo "$(wc -l < taken) payments were taken in before the service was killed"
+          test "$(wc -l < taken)" -gt 0 && test "$(wc -l < taken)" -lt 200
+          for i in $(cat taken); do booked $i; done
+          # Whoever got no answer sends again with the same ID. So does everybody else, by mistake.
+          for i in $(seq 200); do pay $i > /dev/null; done
+          for i in $(seq 200); do booked $i; done
           call /api/accounts/bilal | tee /dev/stderr | grep -q '"100.00"'
           call /api/accounts/asha | grep -q '"900.00"'
           call /api/check | grep -q true
+      - name: The database goes away, and the payment waits
+        run: |
+          call() { curl -s -H "Authorization: Bearer $HISAAB_KEY" "http://localhost:8080$1" "${@:2}"; }
+          docker compose stop db
+          test "$(call /api/payments -o /dev/null -w '%{http_code}' -d '{"id":"late","from":"asha","to":"bilal","amount":"1.00"}')" = 202
+          sleep 12
+          docker compose start db
+          timeout 120 bash -c 'until curl -s -H "Authorization: Bearer $HISAAB_KEY" http://localhost:8080/api/payments/late | grep -q done; do sleep 1; done'
+          call /api/accounts/bilal | tee /dev/stderr | grep -q '"101.00"'
       - if: failure()
         run: docker compose logs --tail 100
 

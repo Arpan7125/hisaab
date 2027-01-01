@@ -3,16 +3,18 @@ package hisaab;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 /** For other programs, not for people: whoever has the key may move any money. */
@@ -33,7 +35,12 @@ class Api {
     @PostMapping("/api/payments")
     ResponseEntity<?> pay(HttpServletRequest request) throws IOException {
         var payment = Payment.read(Web.body(request));
-        var before = ledger.find(payment.id());
+        Optional<Ledger.Result> before;
+        try {
+            before = ledger.find(payment.id());
+        } catch (DataAccessException | TransactionException e) {
+            before = Optional.empty(); // The database is away. Kafka still takes the payment, and the books count it once.
+        }
         if (before.isPresent()) {
             if (!before.get().payment().equals(payment)) {
                 throw new Conflict("Payment " + payment.id() + " is already in the books with other details.");
@@ -60,7 +67,7 @@ class Api {
     @GetMapping("/api/payments/{id}")
     ResponseEntity<?> payment(@PathVariable String id) {
         return ledger.find(id).<ResponseEntity<?>>map(r -> ResponseEntity.ok(json(r)))
-                .orElseGet(() -> Web.error(404, "This payment is not in the books. It may still be waiting."));
+                .orElseGet(() -> Web.error(404, "This payment is not in the books. It may still be waiting, or it was set aside."));
     }
 
     private static Map<String, String> json(Ledger.Result r) {
@@ -77,6 +84,7 @@ class Api {
     @PostMapping("/api/accounts")
     ResponseEntity<?> open(HttpServletRequest request) throws IOException {
         var json = Payment.parse(Web.body(request));
+        Payment.only(json, 3);
         var account = ledger.open(Payment.text(json, "id"), Payment.text(json, "name"), Money.paise(Payment.text(json, "opening")));
         return ResponseEntity.status(201).body(json(account));
     }
@@ -93,8 +101,11 @@ class Api {
 
     /** The last 50 changes, newest first. */
     @GetMapping("/api/accounts/{id}/entries")
-    List<Map<String, String>> entries(@PathVariable String id) {
-        return ledger.entries(id).stream().map(e -> Map.of("payment", e.payment(), "amount", Money.text(e.paise()))).toList();
+    ResponseEntity<?> entries(@PathVariable String id) {
+        if (ledger.account(id).isEmpty()) {
+            return Web.error(404, "There is no such account.");
+        }
+        return ResponseEntity.ok(ledger.entries(id).stream().map(e -> Map.of("payment", e.payment(), "amount", Money.text(e.paise()))).toList());
     }
 
     @GetMapping("/api/check")
