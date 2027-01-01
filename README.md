@@ -9,6 +9,8 @@ A payments service that keeps its books right when messages arrive twice, come i
 
 ## Try it
 
+**Live demo:** https://hisaab-demo.onrender.com (the first load can take a minute, because the free server sleeps when nobody uses it)
+
 The demo has four made-up people and buttons that cause trouble on purpose. With Java 21 and Maven:
 
 ```
